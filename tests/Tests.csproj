@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <StartupObject>Tests</StartupObject>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="AccProbe\**" />
+    <ProjectReference Include="..\src\Core\Core.csproj" />
+    <Compile Include="..\src\App\*.cs" LinkBase="App" />
+  </ItemGroup>
+</Project>

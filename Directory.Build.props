@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Version>0.1.2</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>Brainy Cleaner</Product>
+    <Company>Brainy</Company>
+    <!-- 배포 파일에 빌드한 PC의 폴더 경로가 남지 않게 한다. -->
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <NeutralLanguage>ko-KR</NeutralLanguage>
+  </PropertyGroup>
+</Project>

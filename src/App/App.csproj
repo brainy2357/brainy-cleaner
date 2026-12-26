@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>BrainyCleaner.App</RootNamespace>
+    <AssemblyName>BrainyCleaner</AssemblyName>
+    <AssemblyTitle>Brainy Cleaner</AssemblyTitle>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+    <!-- 화면 글꼴, DPI는 Program.cs에서 정한다. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Core\Core.csproj" />
+  </ItemGroup>
+  <!-- WPF 전용 네이티브 파일은 쓰지 않는다. 임시 폴더에 풀어 실행하는 방식도 쓰지 않는다(관리자 권한 DLL 바꿔치기 방지). -->
+  <Target Name="DropWpfNative" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.String]::new('%(Filename)').EndsWith('_cor3'))" />
+      <!-- 디버그 기호는 배포하지 않는다. -->
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
+  <!-- 파일 이름으로 버전을 알 수 있게 한다. 어셈블리 이름은 바꾸지 않는다. -->
+  <Target Name="AddVersionToFileName" AfterTargets="Publish">
+    <Move SourceFiles="$(PublishDir)$(AssemblyName).exe" DestinationFiles="$(PublishDir)$(AssemblyName)-$(Version).exe" />
+  </Target>
+</Project>
