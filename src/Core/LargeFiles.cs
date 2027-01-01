@@ -73,6 +73,25 @@ public static class LargeFiles
             || full.Split('\\').Any(ExcludedNames.Contains);
     }
 
+    /// <summary>직접 입력한 위치를 전체 경로로 바꾼다. "C:"는 윈도우에서 그 드라이브의 현재 폴더를 뜻하므로 드라이브 전체로 고친다. 전체 경로가 아니면 엉뚱한 곳을 찾지 않도록 null.</summary>
+    public static string? FullRoot(string text)
+    {
+        var s = Environment.ExpandEnvironmentVariables(text.Trim().Trim('"').Trim());
+        if (s.Length == 2 && char.IsAsciiLetter(s[0]) && s[1] == ':') s += "\\";
+        return s.Length > 0 && !s.Contains('\0') && Path.IsPathFullyQualified(s) ? Path.GetFullPath(s) : null;
+    }
+
+    /// <summary>다른 위치를 가리키는 링크인지. OneDrive처럼 동기화하는 폴더와 파일에도 ReparsePoint 속성이 있지만 링크가 아니므로 찾아야 한다. 확인하지 못하면 링크로 본다.</summary>
+    private static bool IsLink(FileSystemInfo e)
+    {
+        const uint nameSurrogate = 0x20000000; // 정션, 심볼릭 링크처럼 다른 이름을 대신하는 종류
+        if ((e.Attributes & FileAttributes.ReparsePoint) == 0) return false;
+        var h = FindFirstFile(e.FullName.StartsWith(@"\\", StringComparison.Ordinal) ? e.FullName : @"\\?\" + e.FullName, out var d);
+        if (h == -1) return true;
+        FindClose(h);
+        return (d.Tag & nameSurrogate) != 0;
+    }
+
     /// <summary>다른 계정의 개인 폴더는 건너뛴다. 사용자가 그 안을 직접 골랐을 때만 그 계정의 것을 찾는다.</summary>
     public static LargeScan Find(string root, long minBytes, CancellationToken ct, int max = 500)
     {
@@ -91,7 +110,7 @@ public static class LargeFiles
                 foreach (var e in dir.EnumerateFileSystemInfos())
                 {
                     ct.ThrowIfCancellationRequested();
-                    if ((e.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if (IsLink(e)) continue;
                     if (e is DirectoryInfo d) { if (OtherAccount(d.FullName, profiles) is not null) others.Add(d.FullName); else if (!IsExcluded(d.FullName, programs)) stack.Push(d); }
                     else if (e is FileInfo f && (f.Attributes & (FileAttributes.System | FileAttributes.Offline | RecallOnOpen | RecallOnDataAccess)) == 0 && f.Length >= minBytes)
                         found.Add(new(f.FullName, f.Length, f.LastWriteTime));
@@ -133,6 +152,16 @@ public static class LargeFiles
         var op = new SHFILEOPSTRUCT { hwnd = owner, wFunc = 3, pFrom = path + "\0", fFlags = allowUndo | noConfirmation | wantNukeWarning };
         return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted && !File.Exists(path);
     }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+    private struct FindData
+    {
+        public uint Attributes; public long Created, Accessed, Written; public uint SizeHigh, SizeLow, Tag, Reserved;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindFirstFileW")] private static extern nint FindFirstFile(string path, out FindData data);
+    [DllImport("kernel32.dll")] private static extern bool FindClose(nint h);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct SHFILEOPSTRUCT

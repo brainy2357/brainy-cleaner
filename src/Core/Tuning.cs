@@ -148,8 +148,8 @@ public static class Tuning
         VisualEffects.Apply(now.ToDictionary(x => x.Key, _ => false));
     }
 
-    /// <summary>바꾼 것을 되돌린다. 하나가 실패해도 나머지는 되돌리고, 실패한 것의 기록은 남겨 다시 시도할 수 있게 한다.</summary>
-    public static (List<string> Done, List<string> Failed) Restore(BackupStore store, bool effects = true, CurrentPower? current = null)
+    /// <summary>바꾼 것을 되돌린다. 하나가 실패해도 나머지는 되돌리고, 실패한 것의 기록은 남겨 다시 시도할 수 있게 한다. balanced가 false면 윈도우가 전원 모드를 적용하지 않으므로 되돌렸다고 하지 않는다.</summary>
+    public static (List<string> Done, List<string> Failed) Restore(BackupStore store, bool effects = true, CurrentPower? current = null, bool balanced = true)
     {
         var o = store.LoadTuning();
         List<string> done = [], failed = [];
@@ -158,7 +158,13 @@ public static class Tuning
             try { restore(); store.SaveTuning(o = forget(o)); done.Add(name); }
             catch (Exception e) when (e is Win32Exception or IOException or UnauthorizedAccessException or ArgumentException or EntryPointNotFoundException) { failed.Add($"{name}: {ErrorText.Of(e)}"); }
         }
-        if (o.Power is { } p) Try("전원 모드", () => PowerMode.Set(p), x => x with { Power = null });
+        if (!balanced)
+        {
+            if (o.Power is not null || o.PluggedInOnly is not null || o.BatteryOnly is not null)
+                failed.Add("전원 모드: 제어판의 전원 관리 옵션이 \"균형 조정\"일 때만 되돌릴 수 있습니다. 원래 값은 그대로 적어 두었으니, 옵션을 바꾼 뒤 다시 눌러 주세요.");
+            current = null;
+        }
+        else if (o.Power is { } p) Try("전원 모드", () => PowerMode.Set(p), x => x with { Power = null });
         if (current is not null)
         {
             var battery = current.OnBattery();
