@@ -35,6 +35,7 @@ public sealed class TempPage : ToolPage
 
     private async void Preview()
     {
+        if (Shell.Occupied()) return;
         if (!Need<TempCategory>(out var c)) return;
         if (c.IsRecycleBin) { Shell.Info("휴지통에 있는 파일은 바탕 화면의 휴지통을 열어 확인하세요."); return; }
         const int max = 1000;
@@ -191,12 +192,14 @@ public sealed class LargeFilesPage : ToolPage
 
     public override async void Reload()
     {
-        var root = _folder.Text.Trim();
+        if (Shell.Occupied()) return;
+        if (LargeFiles.FullRoot(_folder.Text) is not { } root) { Shell.Info("찾을 위치를 C:\\나 D:\\사진처럼 드라이브부터 입력해 주세요."); _folder.Focus(); return; }
+        _folder.Text = root; // 실제로 찾는 위치를 보여 준다.
         if (!Directory.Exists(root)) { Shell.Info("찾을 위치가 없는 폴더입니다. 다시 입력해 주세요."); _folder.Focus(); return; }
         if (LargeFiles.IsExcluded(root, Programs.InstallFolders())) { Shell.Info("윈도우나 프로그램이 쓰는 폴더라서 찾지 않습니다. 다른 폴더를 골라 주세요."); _folder.Focus(); return; }
         if (LargeFiles.OtherAccount(root, LargeFiles.OtherProfiles()) is { } other && !Shell.Confirm($"다른 계정({Path.GetFileName(other)})의 개인 폴더입니다. 그 사람의 파일이 목록에 나옵니다. 그래도 찾을까요?")) { _folder.Focus(); return; }
         var min = Sizes[_size.SelectedIndex].Mb * 1024 * 1024;
-        await Run("큰 파일을 찾는 중입니다. 시간이 걸릴 수 있습니다. 취소는 Esc 키입니다.", ct => LargeFiles.Find(Path.GetFullPath(root), min, ct), x =>
+        await Run("큰 파일을 찾는 중입니다. 시간이 걸릴 수 있습니다. 취소는 Esc 키입니다.", ct => LargeFiles.Find(root, min, ct), x =>
         {
             var r = x.Files;
             Fill(r, f => [Path.GetFileName(f.Path), Format.Bytes(f.Bytes), f.Modified.ToString("yyyy-MM-dd"), Path.GetDirectoryName(f.Path) ?? ""]);

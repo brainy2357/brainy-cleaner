@@ -46,10 +46,10 @@ public static class TempCleaner
             // %TEMP%는 사용자가 다른 폴더로 바꿨을 수 있으므로 표준 위치만 다룬다.
             new("usertemp", "사용자 임시 파일", "프로그램이 남긴 임시 파일 중 일주일이 지난 것", true, week, () => [Path.Combine(Local, "Temp")]),
             new("wintemp", "윈도우 임시 파일", "윈도우 임시 폴더의 파일 중 일주일이 지난 것", true, week, () => [Path.Combine(Win, "Temp")]),
-            new("wer", "오류 보고서", "프로그램 오류 때 저장된 보고서", true, day, () =>
+            new("wer", "오류 보고서", "프로그램 오류 때 저장된 보고서 중 하루가 지난 것", true, day, () =>
                 [Path.Combine(Local, @"Microsoft\Windows\WER\ReportArchive"), Path.Combine(Local, @"Microsoft\Windows\WER\ReportQueue"),
                  Path.Combine(Common, @"Microsoft\Windows\WER\ReportArchive"), Path.Combine(Common, @"Microsoft\Windows\WER\ReportQueue")]),
-            new("dumps", "오류 메모리 덤프", "오류 분석용 파일. 고장 원인을 찾는 중이라면 남겨 두세요", false, day, () =>
+            new("dumps", "오류 메모리 덤프", "오류 분석용 파일 중 하루가 지난 것. 고장 원인을 찾는 중이라면 남겨 두세요", false, day, () =>
                 [Path.Combine(Local, "CrashDumps"), Path.Combine(Win, "Minidump")]),
             Chromium("chrome", "크롬 캐시", @"Google\Chrome\User Data", "chrome"),
             Chromium("edge", "엣지 캐시", @"Microsoft\Edge\User Data", "msedge"),

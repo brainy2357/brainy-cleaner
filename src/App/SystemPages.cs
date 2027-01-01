@@ -195,14 +195,14 @@ public sealed class TuningPage : ToolPage
 
     private async void Reduce()
     {
-        if (WrongUser() || !Shell.Confirm("창과 메뉴의 애니메이션과 그림자를 끌까요? 원래 설정으로 단추로 되돌릴 수 있습니다.")) return;
+        if (Shell.Occupied() || WrongUser() || !Shell.Confirm("창과 메뉴의 애니메이션과 그림자를 끌까요? 원래 설정으로 단추로 되돌릴 수 있습니다.")) return;
         await Run("시각 효과를 줄이는 중입니다.", () => { Tuning.ReduceEffects(Shell.Store); return Read(); }, r => { Show(r); Report("시각 효과를 줄였습니다."); FocusMain(); });
     }
 
     private async void Restore()
     {
         // 시각 효과는 로그인한 사용자의 것이라 다른 계정으로 실행했을 때는 전원 모드만 되돌린다.
-        await Run("원래 설정으로 되돌리는 중입니다.", () => (x: Tuning.Restore(Shell.Store, !Shell.OtherUser, PowerMode.Current), state: Read()), r =>
+        await Run("원래 설정으로 되돌리는 중입니다.", () => (x: Tuning.Restore(Shell.Store, !Shell.OtherUser, PowerMode.Current, PowerMode.UsesBalancedPlan()), state: Read()), r =>
         {
             Show(r.state);
             var (done, failed) = r.x;

@@ -10,6 +10,45 @@ internal static class Tests
     private static int _fail, _ok;
     private static string _root = "";
     private static readonly List<string> _links = [];
+    /// <summary>OneDrive처럼 동기화하는 폴더를 윈도우의 기능으로 만들어, 그 안의 파일은 찾고 정션은 따라가지 않는지 본다.</summary>
+    private static void Cloud()
+    {
+        var root = Fresh() + @"\Cloud"; var away = Fresh(); Make(away + @"\away.bin", 0, 9000);
+        var file = Make(root + @"\Docs\film.bin", 0, 9000); var gone = Make(root + @"\Docs\online.bin", 0, 9000);
+        using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{root}\\Docs\\link\" \"{away}\"") { UseShellExecute = false, CreateNoWindow = true })!) p.WaitForExit();
+        Is(LargeFiles.Find(root, 1000, default).Files.Count == 2, "junctions are not followed");
+        var id = Marshal.StringToHGlobalUni("bctest");
+        try
+        {
+            _ = RtlSetProcessPlaceholderCompatibilityMode(2); // 동기화 속성을 숨기지 않고 보여 달라고 한다.
+            var reg = new SyncRegistration { Size = Marshal.SizeOf<SyncRegistration>(), Name = "bctest", Version = "1", Id = Guid.NewGuid() };
+            var pol = new SyncPolicies { Size = Marshal.SizeOf<SyncPolicies>(), Hydration = 2, Population = 3 };
+            Marshal.ThrowExceptionForHR(CfRegisterSyncRoot(root, ref reg, ref pol, 2));
+            try
+            {
+                foreach (var (path, flags) in new[] { (root + @"\Docs", 1u), (file, 1u), (gone, 3u) })
+                {
+                    using var h = CreateFile(path, 0xC0000000, 7, 0, 3, 0x02200000, 0); if (h.IsInvalid) throw new System.ComponentModel.Win32Exception();
+                    Marshal.ThrowExceptionForHR(CfConvertToPlaceholder(h, id, 14, flags, 0, 0));
+                }
+                Console.WriteLine($"  synced folder: {(int)File.GetAttributes(root + @"\Docs"):X}, file {(int)File.GetAttributes(file):X}, online only {(int)File.GetAttributes(gone):X}");
+                Is((File.GetAttributes(root + @"\Docs") & FileAttributes.ReparsePoint) != 0 && (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0, "synced items carry the link attribute");
+                Is(LargeFiles.Find(root, 1000, default).Files is [var one] && one.Path == file, "synced files are found, online-only files and junctions are not");
+            }
+            finally { _ = CfUnregisterSyncRoot(root); }
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { Console.WriteLine("  synced folders: not available here"); }
+        finally { Marshal.FreeHGlobal(id); }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] private struct SyncRegistration { public int Size; public string Name, Version; public nint Root; public int RootSize; public nint File; public int FileSize; public Guid Id; }
+    [StructLayout(LayoutKind.Sequential)] private struct SyncPolicies { public int Size; public ushort Hydration, HydrationModifier, Population, PopulationModifier; public int InSync, HardLink, Management; }
+    [DllImport("ntdll.dll")] private static extern sbyte RtlSetProcessPlaceholderCompatibilityMode(sbyte mode);
+    [DllImport("cldapi.dll", CharSet = CharSet.Unicode)] private static extern int CfRegisterSyncRoot(string path, ref SyncRegistration registration, ref SyncPolicies policies, uint flags);
+    [DllImport("cldapi.dll", CharSet = CharSet.Unicode)] private static extern int CfUnregisterSyncRoot(string path);
+    [DllImport("cldapi.dll")] private static extern int CfConvertToPlaceholder(Microsoft.Win32.SafeHandles.SafeFileHandle file, nint identity, int size, uint flags, nint usn, nint overlapped);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateFileW")] private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint how, uint flags, nint template);
+
     private static bool _verbose;
     private static void Is(bool ok, string what) { if (_verbose) Console.WriteLine($"  {DateTime.Now:mm:ss} {what}"); if (ok) _ok++; else { _fail++; Console.WriteLine("FAIL " + what); } }
     private static void Eq<T>(T want, T got, string what) => Is(EqualityComparer<T>.Default.Equals(want, got), $"{what}: want <{want}> got <{got}>");
@@ -21,6 +60,15 @@ internal static class Tests
         MainForm.Settle = TimeSpan.Zero;
         if (args is ["--sleep"]) { Thread.Sleep(60000); return 0; } // 종료 시험에 쓰는 대역
         if (args is ["--online"]) { Online().GetAwaiter().GetResult(); return _fail; }
+        // 창을 띄우므로 평소 쓰는 PC에서는 보이지 않는 데스크톱에서 실행한다. 동기화 폴더는 개인 폴더 아래에 시험용으로 만들었다가 지운다.
+        if (args is ["--pc"])
+        {
+            Console.OutputEncoding = System.Text.Encoding.UTF8; _root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "brainy-test-" + Environment.ProcessId);
+            try { BrainyCleaner.App.Program.Setup(); Cloud(); using var f = new MainForm(new BackupStore(Fresh(), false), false); f.Show(); Wait(3000); SmallWindow(f); f.Close(); }
+            catch (Exception e) { _fail++; Console.WriteLine("FAIL threw " + e); }
+            finally { foreach (var l in Directory.Exists(_root) ? Directory.GetDirectories(_root, "link", SearchOption.AllDirectories) : []) Directory.Delete(l); if (Directory.Exists(_root)) Directory.Delete(_root, true); }
+            Console.WriteLine($"{_ok} passed, {_fail} failed"); return _fail;
+        }
         // --safe는 새로 만든 폴더와 자기가 띄운 프로세스만 다루고 창도 열지 않아 평소 쓰는 PC에서도 실행할 수 있다.
         var safe = args.Contains("--safe");
         _verbose = args.Contains("--verbose"); // 멈춘 곳을 찾을 때 쓴다.
@@ -255,6 +303,12 @@ internal static class Tests
         using (var k = lm.CreateSubKey(Un + "Wide2")) k.SetValue("InstallLocation", @"C:\users");
         Is(LargeFiles.Find(r, 1000, default).Files is [var only] && only.Path.EndsWith("movie.bin"), "installed program folder excluded, similar name kept");
         Is(!Programs.InstallFolders().Any(f => f.Length <= 3 || f.Equals(@"C:\users", StringComparison.OrdinalIgnoreCase)), "too wide install folders ignored");
+        // 직접 입력한 위치
+        var cwd = Environment.CurrentDirectory;
+        try { Environment.CurrentDirectory = r; Eq(@"C:\", LargeFiles.FullRoot("C:"), "a bare drive letter means the whole drive"); }
+        finally { Environment.CurrentDirectory = cwd; }
+        Eq(@"C:\", LargeFiles.FullRoot(" c:\\ ")!.ToUpperInvariant(), "drive with a slash"); Eq(r, LargeFiles.FullRoot($"\"{r}\""), "quoted"); Is(LargeFiles.FullRoot("C:foo") is null && LargeFiles.FullRoot("foo") is null && LargeFiles.FullRoot("") is null && LargeFiles.FullRoot(@"\foo") is null, "incomplete paths are refused");
+        Cloud();
         // 다른 계정
         var me = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); var home = Path.GetDirectoryName(me)!; var other = home + @"\someone else";
         Make(other + @"\Videos\big.bin", 0, 9000); var mine = Make(me + @"\bctest-mine.bin", 0, 9000); var open = Make(home + @"\Public\bctest-open.bin", 0, 9000);
@@ -395,7 +449,8 @@ internal static class Tests
         Is(Tuning.Restore(store, effects: false) is { Done: [], Failed: [] } && store.LoadTuning().Effects is not null, "another account leaves effects alone");
         // 전원 모드를 되돌릴 수 없어도(Wine에는 기능이 없다) 시각 효과는 되돌리고, 전원 모드 기록은 남긴다.
         store.SaveTuning(store.LoadTuning() with { Power = new(Guid.NewGuid(), Guid.Empty) });
-        Is(Tuning.Restore(store) is { Done: ["시각 효과"], Failed: [_] } && store.LoadTuning() is { Power: not null, Effects: null }, "one failure does not block the other"); store.SaveTuning(new(null, null));
+        Is(Tuning.Restore(store) is { Done: ["시각 효과"], Failed: [_] } && store.LoadTuning() is { Power: not null, Effects: null }, "one failure does not block the other");
+        Is(Tuning.Restore(store, balanced: false) is { Done: [], Failed: [var plan] } && plan.Contains("균형 조정") && store.LoadTuning().Power is not null, "without the balanced plan the power mode is not reported as restored, and stays recorded"); store.SaveTuning(new(null, null));
         Is(VisualEffects.Read().OrderBy(x => x.Key).SequenceEqual(before.OrderBy(x => x.Key)), "first original restored");
         Is(store.LoadTuning() is { Power: null, Effects: null }, "record cleared");
         var p = new BrainyCleaner.Core.PowerModes(PowerMode.Choices[2].Id, Guid.Empty); store.SaveTuning(new(p, before)); Eq(p, store.LoadTuning().Power, "power record round trip");
@@ -580,6 +635,18 @@ internal static class Tests
         _ = f.Run(f.Current, "서비스를 중지하는 중입니다.", () => { go.Wait(); return 1; }, _ => { done++; f.Say(f.Pages[1], "중지했습니다."); }); Is(!cancel.Enabled, "no cancel button for a job that cannot stop");
         Key(Keys.Escape); Eq("서비스를 중지하는 중입니다. 이 작업은 도중에 멈출 수 없습니다. 끝날 때까지 기다려 주세요.", StatusOf(f), "Esc explains"); Key(Keys.F5); Eq("서비스를 중지하는 중입니다. 다른 작업이 진행 중입니다. 끝난 뒤에 다시 시도해 주세요.", StatusOf(f), "another button keeps the progress");
         go.Set(); Wait(300); Is(done == 1 && StatusOf(f) == "중지했습니다.", "finished: " + StatusOf(f));
+        // 작업 중에 새로 고치거나 선택을 바꿔도 진행 안내가 남는지
+        foreach (var i in new[] { 0, 3, 4, 5, 6 })
+        {
+            f.GoTo(i); Wait(2500); go.Reset(); _ = f.Run(f.Current, "진행 안내.", () => { go.Wait(); return 1; }, _ => { });
+            Key(Keys.F5); Wait(1500); Is(StatusOf(f).StartsWith("진행 안내. 다른 작업이"), $"{f.Current.Title}: F5 keeps the progress: {StatusOf(f)}");
+            if (i == 6) Is(!Answer(no, () => B("시각 효과").PerformClick()), "no question while busy");
+            if (i == 5) { All(f.Current.Body).OfType<CheckBox>().Single().Checked = false; Is(StatusOf(f).StartsWith("진행 안내. 서비스"), "filter keeps the progress: " + StatusOf(f)); }
+            go.Set(); Wait(300);
+        }
+        f.GoTo(1); Wait(200); go.Reset(); _ = f.Run(f.Current, "진행 안내.", () => { go.Wait(); return 1; }, _ => { }); B("모두 선택").PerformClick(); Is(StatusOf(f).StartsWith("진행 안내. ") && StatusOf(f).Contains("선택했습니다."), "select all keeps the progress: " + StatusOf(f)); go.Set(); Wait(300);
+        f.GoTo(2); Wait(300); var place = All(f.Current.Body).OfType<TextBox>().Single(); place.Text = "사진"; Is(Answer(1, () => B("찾기").PerformClick()), "incomplete folder is explained");
+        Make(@"C:\bctest\typed\x.bin", 0, 10); place.Text = "\"C:\\bctest\\typed\""; B("찾기").PerformClick(); Wait(900); Eq(@"C:\bctest\typed", place.Text, "shows where it searches"); f.GoTo(1); Wait(200);
         // 멈추는 데 시간이 걸리는 작업
         go.Reset(); _ = f.Run(f.Current, "찾는 중입니다.", ct => { go.Wait(); ct.ThrowIfCancellationRequested(); return 1; }, _ => done++); Is(cancel.Enabled, "cancel button"); B("검사").PerformClick(); Eq("찾는 중입니다. 다른 작업이 진행 중입니다. 끝난 뒤에 다시 시도해 주세요. 취소는 Esc 키입니다.", StatusOf(f), "busy reminder");
         f.Note(f.Current, "찾는 중입니다. 50퍼센트."); Is(StatusOf(f).StartsWith("찾는 중입니다. 50퍼센트. 다른"), "progress goes on behind the reminder"); Key(Keys.Escape); Wait(900); Eq("찾는 중입니다. 50퍼센트. 취소하는 중입니다. 지금 처리하던 것만 마치고 멈춥니다.", StatusOf(f), "says it is stopping");
@@ -682,7 +749,12 @@ internal static class Tests
         form.GoTo(6); Wait(2000); var power = All(form.Current.Body).OfType<ComboBox>().First(); var pick = typeof(TuningPage).GetMethod("Pick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
         pick.Invoke(null, [power, Guid.NewGuid()]); Eq("지금 설정 그대로", power.Text, "other mode is not shown as one of the three"); pick.Invoke(null, [power, Guid.NewGuid()]); Eq(4, power.Items.Count, "added once");
         pick.Invoke(null, [power, Guid.Empty]); Is(power.Text == "균형" && power.Items.Count == 3, "known mode");
-        // 가장 작은 창에서도 목록이 보이는지
+        SmallWindow(form);
+    }
+
+    /// <summary>가장 작은 창에서도 목록이 보이는지</summary>
+    private static void SmallWindow(MainForm form)
+    {
         form.Size = form.MinimumSize;
         for (var i = 0; i < form.Pages.Count; i++)
         { form.GoTo(i); Wait(300); var l = form.Current.Body.Controls.OfType<ListView>().Single(); var row = l.Font.Height; Is(l.Height > row * 4, $"{form.Current.Title}: small window shows the list ({l.Height} for rows of {row}, {form.Size}, dpi {form.DeviceDpi})"); }

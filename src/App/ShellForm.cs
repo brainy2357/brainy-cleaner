@@ -55,9 +55,12 @@ public abstract class ShellForm : Form
     {
         var screen = Screen.PrimaryScreen?.WorkingArea.Size ?? new Size(1024, 720);
         Size = Fit(width, height, screen);
-        MinimumSize = Fit(640, 480, screen);
+        MinimumSize = Fit(MinWidth, MinHeight, screen);
         _sized = true;
     }
+
+    // 요약 칸과 단추가 많은 탭에서도 목록이 네 줄 넘게 보이는 크기
+    private const int MinWidth = 640, MinHeight = 560;
 
     private Size Fit(int w, int h, Size screen) => Fit(this, w, h, screen);
 
@@ -72,7 +75,7 @@ public abstract class ShellForm : Form
     protected void FitToScreen(Size screen)
     {
         if (!_sized || WindowState == FormWindowState.Minimized) return;
-        var min = Fit(640, 480, screen);
+        var min = Fit(MinWidth, MinHeight, screen);
         if (MinimumSize != min) MinimumSize = min;
         // 마우스로 끄는 중에는 크기를 바꾸지 않는다. 놓으면 OnResizeEnd에서 다시 부른다.
         if (WindowState == FormWindowState.Normal && MouseButtons == MouseButtons.None && (Width > screen.Width || Height > screen.Height))
@@ -139,8 +142,17 @@ public abstract class ShellForm : Form
     /// <summary>그 화면의 안내가 아직 읽는 중일 때만 지운다.</summary>
     public void EndLoading(ToolPage page) { if (_notes.TryGetValue(page, out var n) && n.Loading) SetNote(page, "준비됐습니다."); }
 
-    /// <summary>안내를 남기고, 지원하는 화면낭독기에는 바로 알린다. 못 알아듣는 화면낭독기는 상태 칸에서 읽을 수 있다.</summary>
+    /// <summary>그 화면에서 시작한 작업이 진행 중인지.</summary>
+    public bool JobOn(ToolPage page) => Busy && _owner == page;
+
+    /// <summary>안내를 남기고, 지원하는 화면낭독기에는 바로 알린다. 그 화면의 작업이 진행 중이면 진행 안내를 지우지 않고 뒤에 붙인다. 못 알아듣는 화면낭독기는 상태 칸에서 읽을 수 있다.</summary>
     public void Say(ToolPage page, string text)
+    {
+        if (JobOn(page)) { if (page == Current) Remind(text); else Speak(Label(page, text)); return; }
+        Announce(page, text);
+    }
+
+    private void Announce(ToolPage page, string text)
     {
         _elsewhere = page == Current ? "" : Label(page, text);
         SetNote(page, text);
@@ -201,7 +213,7 @@ public abstract class ShellForm : Form
         _owner = page;
         _reminder = "";
         _stoppable = _cancel.Enabled = stoppable;
-        Say(page, message);
+        Announce(page, message);
         T result = default!;
         Exception? error = null;
         try { result = await Task.Run(() => work(cts.Token)); }
