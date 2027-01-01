@@ -1,0 +1,29 @@
+name: 전체 점검
+on:
+  push:
+    branches: ['test/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        part:
+          - commands,regdata,paths,temp,history,registry,startup,services,large,schedule,programs,status
+          - store,tuning,apps,updates
+          - ui,ui2
+          - ui,f6,jobs
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet publish tests -c Release -o out -p:PublishSingleFile=true
+      - run: |
+          cmd /c ver
+          .\out\Tests.exe --i-know-this-changes-the-system --only=${{ matrix.part }}
+          exit $LASTEXITCODE
