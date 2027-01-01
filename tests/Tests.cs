@@ -668,7 +668,7 @@ internal static class Tests
         // 잠긴 기록
         File.WriteAllText(store.ScheduleLog, "x"); using (var w = new ToolWindow(f, s => new SchedulePage(s))) { w.Show(); Wait(1200); using (new FileStream(store.ScheduleLog, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Is(Answer(1, () => All(w.Current.Body).OfType<Button>().Single(x => x.Text.StartsWith("실행 기록")).PerformClick()), "locked log is explained"); w.Close(); }
         // 지원하지 않는 전원 모드
-        f.GoTo(6); Is(All(f.Current.Body).OfType<ComboBox>().All(c => c.SelectedIndex == -1 && !c.Enabled), "no mode is shown before the first read"); Wait(2500);
+        using (var fresh = new MainForm(store, false)) { fresh.Show(); fresh.GoTo(6); Is(All(fresh.Current.Body).OfType<ComboBox>().All(c => c.SelectedIndex == -1 && !c.Enabled), "no mode is shown before the first read"); Wait(2500); } f.GoTo(6); Wait(300);
         if (PowerMode.Read() is null) Is(All(f.Current.Body).OfType<ComboBox>().All(c => c.SelectedIndex == -1 && !c.Enabled), "nor when unsupported");
         // 켠 직후에는 묻지 않는다.
         MainForm.Settle = TimeSpan.FromSeconds(4); try { using var g = new MainForm(store, false, new Updates(Web(new byte[10]))); Is(!Answer(no, () => { g.Show(); g.Activate(); Wait(2500); }), "quiet right after the start"); Is(Answer(no, () => Wait(5000), 2), "asks a little later"); } finally { MainForm.Settle = TimeSpan.Zero; }
