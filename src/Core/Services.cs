@@ -7,10 +7,10 @@ namespace BrainyCleaner.Core;
 
 public enum StartMode { Automatic, DelayedAutomatic, Manual, Disabled, Unknown }
 
-public sealed record ServiceItem(string Name, string DisplayName, bool Running, string Status, StartMode Start, string Publisher, string Description, bool IsProtected)
+public sealed record ServiceItem(string Name, string DisplayName, bool Running, string Status, StartMode Start, string Publisher, string Description, bool IsProtected, StartMode? Original = null)
 {
-    public bool IsMicrosoft => Publisher.Contains("Microsoft", StringComparison.OrdinalIgnoreCase);
-    public bool IsAssistiveTech => AssistiveTech.Matches(Name, DisplayName, Publisher, Description);
+    public bool IsMicrosoft => Services.IsMicrosoftPublisher(Publisher);
+    public string? Caution => AssistiveTech.Caution([Name, DisplayName, Publisher], Description);
 }
 
 public static class Services
@@ -24,12 +24,27 @@ public static class Services
         "BFE", "mpssvc", "WinDefend", "WdNisSvc", "MDCoreSvc", "Sense", "SecurityHealthService", "wscsvc", "webthreatdefsvc",
         "nsi", "Dhcp", "Dnscache", "NlaSvc", "netprofm", "Netman", "Wcmsvc", "WlanSvc", "WwanSvc", "LanmanWorkstation", "iphlpsvc",
         "Audiosrv", "AudioEndpointBuilder", "TabletInputService", "TextInputManagementService", "camsvc", "DispBrokerDesktopSvc",
+        // Appinfo가 꺼지면 관리자 권한 프로그램이 열리지 않아 이 프로그램으로 되돌릴 수도 없다.
+        "Appinfo", "WinHttpAutoProxySvc", "bthserv", "BTAGService", "BthAvctpSvc",
     };
 
-    public static bool IsProtectedName(string name) => Protected.Contains(name);
+    public static bool IsMicrosoftPublisher(string publisher) => publisher.Contains("Microsoft", StringComparison.OrdinalIgnoreCase);
 
-    public static List<ServiceItem> List()
+    /// <summary>필수 서비스와 마이크로소프트 서비스는 보기만 한다.</summary>
+    public static bool IsReadOnly(string name)
     {
+        if (Protected.Contains(name)) return true;
+        var publisher = PublisherOf(name);
+        if (publisher.Length > 0) return IsMicrosoftPublisher(publisher);
+        // 제작사를 읽지 못했는데 윈도우 폴더에 있으면 윈도우의 것으로 본다.
+        using var k = Reg.Open(Reg.Hklm, @"SYSTEM\CurrentControlSet\Services\" + name);
+        var exe = Environment.ExpandEnvironmentVariables(CommandLine.Split(k?.Str("ImagePath")).Exe);
+        return exe.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static List<ServiceItem> List(BackupStore? store = null)
+    {
+        var changed = store?.LoadServices() ?? [];
         var list = new List<ServiceItem>();
         foreach (var s in ServiceController.GetServices())
             using (s)
@@ -39,7 +54,7 @@ public static class Services
                     using var k = Reg.Open(Reg.Hklm, @"SYSTEM\CurrentControlSet\Services\" + s.ServiceName);
                     if (k is null || (k.Int("Type") & 0x80) != 0) continue; // 로그인마다 새로 생기는 사용자별 복제 서비스
                     list.Add(new(s.ServiceName, s.DisplayName, s.Status == ServiceControllerStatus.Running, StatusText(s.Status), ReadStart(s.ServiceName),
-                        PublisherOf(s.ServiceName), Resolve(k.Str("Description")), IsProtectedName(s.ServiceName)));
+                        PublisherOf(s.ServiceName), Resolve(k.Str("Description")), IsReadOnly(s.ServiceName), changed.TryGetValue(s.ServiceName, out var o) ? o : null));
                 }
                 catch (Exception e) when (e is InvalidOperationException or Win32Exception) { } // 조회 도중 사라진 서비스
             }
@@ -92,14 +107,19 @@ public static class Services
     }
 
     /// <summary>이 서비스를 멈추면 함께 멈추는, 지금 실행 중인 서비스들.</summary>
-    public static List<(string Name, string DisplayName)> RunningDependents(string name)
+    public static List<(string Name, string DisplayName)> RunningDependents(string name) => Dependents(name, d => d.Status != ServiceControllerStatus.Stopped);
+
+    /// <summary>이 서비스를 끄면 다음부터 시작하지 못하는 서비스들. 이미 꺼 둔 것은 뺀다.</summary>
+    public static List<(string Name, string DisplayName)> EnabledDependents(string name) => Dependents(name, d => ReadStart(d.ServiceName) != StartMode.Disabled);
+
+    private static List<(string Name, string DisplayName)> Dependents(string name, Func<ServiceController, bool> take)
     {
         var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         void Visit(ServiceController s)
         {
             foreach (var d in s.DependentServices)
                 using (d)
-                    if (d.Status != ServiceControllerStatus.Stopped && found.TryAdd(d.ServiceName, d.DisplayName)) Visit(d);
+                    if (take(d) && found.TryAdd(d.ServiceName, d.DisplayName)) Visit(d);
         }
         using var sc = new ServiceController(name);
         Visit(sc);
@@ -117,6 +137,7 @@ public static class Services
 
     public static void Start(string name)
     {
+        Guard(name);
         using var s = new ServiceController(name);
         s.Start();
         s.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
@@ -127,6 +148,7 @@ public static class Services
         Guard(name);
         if (mode == StartMode.Unknown) throw new ArgumentException("알 수 없는 시작 유형입니다.");
         var original = ReadStart(name);
+        if (mode == StartMode.Disabled) foreach (var d in EnabledDependents(name)) Guard(d.Name);
         if (original == StartMode.Unknown) throw new InvalidOperationException("이 서비스는 시작 유형을 바꿀 수 없습니다.");
         store.RememberService(name, original);
         Apply(name, mode);
@@ -135,14 +157,14 @@ public static class Services
     public static void RestoreStart(string name, BackupStore store)
     {
         if (!store.LoadServices().TryGetValue(name, out var mode)) throw new InvalidOperationException("Brainy Cleaner에서 바꾼 기록이 없는 서비스입니다.");
-        Guard(name);
+        // 예전 버전에서 바꾼 마이크로소프트 서비스도 되돌릴 수 있어야 하므로 보호 여부를 보지 않는다.
         Apply(name, mode);
         store.ForgetService(name);
     }
 
     private static void Guard(string name)
     {
-        if (IsProtectedName(name)) throw new InvalidOperationException($"{name}은(는) 윈도우에 꼭 필요한 서비스라서 바꿀 수 없습니다.");
+        if (IsReadOnly(name)) throw new InvalidOperationException($"{name}은(는) 윈도우에 필요한 서비스이거나 마이크로소프트 서비스라서 바꿀 수 없습니다.");
     }
 
     private static void Apply(string name, StartMode mode)

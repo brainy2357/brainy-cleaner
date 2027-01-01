@@ -16,7 +16,7 @@ internal static class Program
         using var mutex = new Mutex(true, @"Local\BrainyCleaner", out var first);
         Setup();
         if (!first) { MessageBox.Show("Brainy Cleaner가 이미 실행 중입니다. Alt+Tab으로 창을 찾아 주세요.", "Brainy Cleaner"); return 0; }
-        try { Application.Run(new MainForm(new BackupStore(), SignedInUserDiffers())); }
+        try { Application.Run(new MainForm(new BackupStore(), SignedInUserDiffers(), new Updates())); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             MessageBox.Show("백업 폴더를 준비하지 못해 시작할 수 없습니다.\n" + e.Message, "Brainy Cleaner", MessageBoxButtons.OK, MessageBoxIcon.Error);

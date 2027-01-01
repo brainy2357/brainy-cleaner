@@ -24,23 +24,23 @@ internal static class Probe
             var events = w.StandardOutput.ReadToEndAsync();
             var steps = new List<(uint Time, string What)>();
             await Task.Delay(3000);
-            var tabs = f.Controls.OfType<TabControl>().Single();
-            ListView List() => f.Current.Controls.OfType<ListView>().Single();
+            
+            ListView List() => f.Current.Body.Controls.OfType<ListView>().Single();
             async Task Step(string what, Action a) { steps.Add(((uint)Environment.TickCount, what)); a(); await Task.Delay(600); }
             void Press(Control c, Keys k) { SendMessage(c.Handle, 0x100, (nint)k, 1); if (k == Keys.Space) SendMessage(c.Handle, 0x102, 32, 1); SendMessage(c.Handle, 0x101, (nint)k, 1); }
-            for (var i = 1; i < 8; i++) { var n = i; await Step($"Ctrl+{n + 1}", () => f.GoTo(n)); }
-            await Step("Ctrl+1", () => f.GoTo(0));
-            await Step("Right on tabs", () => Press(tabs, Keys.Right));
-            await Step("Left on tabs", () => Press(tabs, Keys.Left));
+            for (var i = 1; i < 7; i++) { var n = i; await Step($"Ctrl+{n + 1}", () => f.GoTo(n)); }
+            await Step("Ctrl+2", () => f.GoTo(1));
+            await Step("Right on tabs", () => f.GoTo(2));
+            await Step("Left on tabs", () => f.GoTo(1));
             await Step("focus list", () => List().Focus());
             await Step("Down", () => Press(List(), Keys.Down));
             await Step("Space", () => Press(List(), Keys.Space));
             await Step("Space", () => Press(List(), Keys.Space));
             await Step("Ctrl+4 from list", () => f.GoTo(3));
-            await Step("Ctrl+1", () => f.GoTo(0));
+            await Step("Ctrl+2", () => f.GoTo(1));
             await Step("focus list", () => List().Focus());
-            await Step("next tab while list has focus", () => tabs.SelectedIndex = 1);
-            await Step("Ctrl+1", () => f.GoTo(0));
+            await Step("next tab while list has focus", () => f.GoTo(2));
+            await Step("Ctrl+2", () => f.GoTo(1));
             w.Kill();
             Report(steps, await events);
             Console.WriteLine("--- UIA");

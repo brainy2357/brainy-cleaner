@@ -78,11 +78,30 @@ public static partial class CommandLine
         if (name.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) || name.Equals("msiexec", StringComparison.OrdinalIgnoreCase))
             // 많은 MSI 항목이 "변경" 명령(/I)을 기록해 두므로 제거(/X)로 바꾼다.
             return new(Path.Combine(Environment.SystemDirectory, "msiexec.exe"), MsiInstallSwitch().Replace(c.Args, "/X"));
-        if (Path.IsPathFullyQualified(c.Exe)) return c;
+        if (Path.IsPathFullyQualified(c.Exe))
+        {
+            if (Path.HasExtension(c.Exe) || File.Exists(c.Exe)) return c;
+            // 확장자를 뺀 명령. 윈도우는 .exe를 붙여 실행한다. 빈칸에서 잘못 나눴을 수 있으므로 실제로 있는 파일을 찾고, 없으면 짐작해서 실행하지 않는다.
+            return (command ?? "").TrimStart().StartsWith('"') ? (File.Exists(c.Exe + ".exe") ? c with { Exe = c.Exe + ".exe" } : null) : Longest(command);
+        }
         if (c.Exe.IndexOfAny(['\\', '/', ':']) >= 0) return null;
         // 경로 없는 이름은 시스템 폴더에서만 찾는다(관리자 권한에서 PATH 탐색을 피함).
         var sys = Path.Combine(Environment.SystemDirectory, c.Exe);
+        if (!File.Exists(sys) && !Path.HasExtension(sys)) sys += ".exe";
         return File.Exists(sys) ? new(sys, c.Args) : null;
+    }
+
+    /// <summary>따옴표도 확장자도 없는 명령에서 실제로 있는 가장 긴 경로를 찾는다. 긴 것부터 보아야 C:\Program.exe 같은 엉뚱한 파일을 고르지 않는다.</summary>
+    private static Command? Longest(string? command)
+    {
+        var s = Environment.ExpandEnvironmentVariables(command ?? "").Trim();
+        for (var end = s.Length; end > 0; end = s.LastIndexOf(' ', end - 1))
+        {
+            var exe = s[..end].TrimEnd();
+            if (!Path.HasExtension(exe)) exe += ".exe";
+            if (File.Exists(exe)) return new(exe, s[end..].Trim());
+        }
+        return null;
     }
 }
 
@@ -97,11 +116,19 @@ public static class Format
     }
 }
 
-public static class AssistiveTech
+public static partial class AssistiveTech
 {
     private static readonly string[] Keywords =
         ["nvda", "nonvisual desktop", "센스리더", "센스 리더", "sense reader", "sensereader", "xvsrd", "엑스비전", "xvision",
          "jaws", "freedom scientific", "vispero", "narrator", "내레이터", "zoomtext", "supernova", "화면낭독", "스크린리더", "screen reader"];
+
+    // 사운드 드라이버, 음성 엔진, 점자 단말기, 블루투스. 꺼지면 화면낭독기가 살아 있어도 들을 수 없다.
+    [GeneratedRegex(@"audio|sound|realtek|nahimic|dolby|speech|vocalizer|espeak|voiceware|braille|bluetooth|humanware|selvas|\bhims\b|\btts\b|\bsapi|사운드|오디오|음성|보이스|점자|한소네|블루투스", RegexOptions.IgnoreCase)]
+    private static partial Regex Hearing();
+
+    /// <summary>끄거나 제거하기 전에 따로 경고할 이유. 없으면 null. 설명 문구는 오판이 많아 화면낭독기 이름을 찾는 데만 쓴다.</summary>
+    public static string? Caution(string?[] names, string? description = null) =>
+        Matches([.. names, description]) ? "화면낭독기" : names.Any(n => n is not null && Hearing().IsMatch(n)) ? "소리, 음성, 점자 또는 블루투스 장치" : null;
 
     /// <summary>화면낭독기 등 보조기술로 보이는 항목인지 확인한다. 끄기 전에 따로 경고하는 데 쓴다.</summary>
     public static bool Matches(params string?[] texts) =>
