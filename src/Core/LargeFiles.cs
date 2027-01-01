@@ -4,6 +4,12 @@ namespace BrainyCleaner.Core;
 
 public sealed record LargeFile(string Path, long Bytes, DateTime Modified);
 
+/// <summary>찾은 파일과, 일부러 찾지 않았거나 읽지 못한 폴더.</summary>
+public sealed record LargeScan(List<LargeFile> Files, List<string> OtherAccounts, List<string> Unreadable);
+
+/// <summary>Missing은 보내려고 보니 이미 없던 파일이다.</summary>
+public sealed record RecycleResult(List<string> Gone, List<string> Missing);
+
 public static class LargeFiles
 {
     private const FileAttributes RecallOnOpen = (FileAttributes)0x40000, RecallOnDataAccess = (FileAttributes)0x400000;
@@ -15,19 +21,66 @@ public static class LargeFiles
     }.Select(Environment.GetFolderPath).Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     private static readonly HashSet<string> ExcludedNames = new(StringComparer.OrdinalIgnoreCase)
-        { "AppData", "$Recycle.Bin", "System Volume Information", "Recovery", "Windows.old", "$WinREAgent", "WindowsApps" };
+        { "AppData", "$Recycle.Bin", "System Volume Information", "Recovery", "Windows.old", "$WinREAgent", "WindowsApps",
+          "Program Files", "Program Files (x86)", "SteamLibrary", "steamapps", "XboxGames", "Epic Games", "Riot Games", "GOG Galaxy", "GOG Games", "Battle.net", "EA Games", "Origin Games",
+          "Ubisoft Game Launcher", "Rockstar Games", "HoYoPlay", "Nexon", "Netmarble", "NCSOFT", "plaync", "Kakao Games", "KakaoGames", "Smilegate" };
 
-    public static bool IsExcluded(string path)
+    private static readonly string[] Users = ["Public", "Default", "All Users", "Default User"];
+    private static string Me => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    /// <summary>그 경로가 다른 계정의 개인 폴더 안이면 그 계정 폴더, 아니면 null. profiles는 윈도우에 등록된 계정 폴더 목록이다.</summary>
+    public static string? OtherAccount(string path, IReadOnlyCollection<string> profiles)
+    {
+        var full = Path.GetFullPath(path).TrimEnd('\\') + "\\";
+        return full.StartsWith(Me + "\\", StringComparison.OrdinalIgnoreCase) ? null : profiles.FirstOrDefault(p => full.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>다른 계정의 개인 폴더. 등록된 계정과, 등록은 없어졌지만 폴더가 남은 계정을 모두 본다.</summary>
+    public static List<string> OtherProfiles()
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        const string list = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
+        using var root = Reg.Open(Reg.Hklm, list);
+        foreach (var sid in root?.GetSubKeyNames() ?? [])
+        {
+            using var k = Reg.Open(Reg.Hklm, list + "\\" + sid);
+            if (k?.Str("ProfileImagePath") is { Length: > 3 } p) found.Add(Path.GetFullPath(Environment.ExpandEnvironmentVariables(p)).TrimEnd('\\'));
+        }
+        try { if (Path.GetDirectoryName(Me) is { Length: > 3 } home) found.UnionWith(Directory.GetDirectories(home).Where(d => !Users.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        // 내 폴더를 담고 있는 위치까지 막지 않는다.
+        found.RemoveWhere(p => (Me + "\\").StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase));
+        return [.. found];
+    }
+
+    /// <summary>프로그램 폴더에 든 파일로 보이는지. 그 파일의 폴더나 위쪽 폴더에 실행 파일과 DLL이 함께 있으면 그렇게 본다. 이름을 모르는 게임도 알아보려는 것이라, 막지 않고 경고하는 데만 쓴다.</summary>
+    public static bool NearProgram(string file)
+    {
+        var stop = new[] { Me, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Path.Combine(Me, "Downloads") };
+        try
+        {
+            for (var d = Path.GetDirectoryName(file); d is not null && Path.GetDirectoryName(d) is not null && !stop.Contains(d, StringComparer.OrdinalIgnoreCase); d = Path.GetDirectoryName(d))
+                if (Directory.EnumerateFiles(d, "*.exe").Any() && Directory.EnumerateFiles(d, "*.dll").Any()) return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return false;
+    }
+
+    public static bool IsExcluded(string path, IReadOnlyCollection<string>? programs = null)
     {
         var full = Path.GetFullPath(path).TrimEnd('\\');
-        return Excluded.Any(e => full.Equals(e, StringComparison.OrdinalIgnoreCase) || full.StartsWith(e + "\\", StringComparison.OrdinalIgnoreCase))
+        return Excluded.Concat(programs ?? []).Any(e => full.Equals(e, StringComparison.OrdinalIgnoreCase) || full.StartsWith(e + "\\", StringComparison.OrdinalIgnoreCase))
             || full.Split('\\').Any(ExcludedNames.Contains);
     }
 
-    public static List<LargeFile> Find(string root, long minBytes, CancellationToken ct, int max = 500)
+    /// <summary>다른 계정의 개인 폴더는 건너뛴다. 사용자가 그 안을 직접 골랐을 때만 그 계정의 것을 찾는다.</summary>
+    public static LargeScan Find(string root, long minBytes, CancellationToken ct, int max = 500)
     {
-        var found = new List<LargeFile>();
-        if (IsExcluded(root)) return found;
+        var found = new List<LargeFile>(); var others = new List<string>(); var unreadable = new List<string>();
+        var programs = Programs.InstallFolders();
+        if (IsExcluded(root, programs)) return new(found, others, unreadable);
+        var profiles = OtherProfiles();
+        if (OtherAccount(root, profiles) is { } chosen) profiles.Remove(chosen);
         var stack = new Stack<DirectoryInfo>([new DirectoryInfo(root)]);
         while (stack.Count > 0)
         {
@@ -39,14 +92,38 @@ public static class LargeFiles
                 {
                     ct.ThrowIfCancellationRequested();
                     if ((e.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                    if (e is DirectoryInfo d) { if (!IsExcluded(d.FullName)) stack.Push(d); }
+                    if (e is DirectoryInfo d) { if (OtherAccount(d.FullName, profiles) is not null) others.Add(d.FullName); else if (!IsExcluded(d.FullName, programs)) stack.Push(d); }
                     else if (e is FileInfo f && (f.Attributes & (FileAttributes.System | FileAttributes.Offline | RecallOnOpen | RecallOnDataAccess)) == 0 && f.Length >= minBytes)
                         found.Add(new(f.FullName, f.Length, f.LastWriteTime));
                 }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { unreadable.Add(dir.FullName); }
         }
-        return found.OrderByDescending(f => f.Bytes).Take(max).ToList();
+        return new(found.OrderByDescending(f => f.Bytes).Take(max).ToList(), others, unreadable);
+    }
+
+    /// <summary>여러 파일을 차례로 휴지통으로 보낸다. 윈도우 셸이 요구하는 방식의 스레드를 따로 써서 화면이 멈추지 않는다. 취소하면 그때까지 보낸 것만 돌려준다.</summary>
+    public static RecycleResult RecycleAll(IReadOnlyList<string> paths, nint owner, IProgress<int>? progress, CancellationToken ct)
+    {
+        var gone = new List<string>(); var missing = new List<string>();
+        Exception? error = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                for (var i = 0; i < paths.Count && !ct.IsCancellationRequested; i++)
+                {
+                    // 그사이 없어진 파일이면 윈도우가 오류 창을 띄우므로 건너뛴다.
+                    if (!File.Exists(paths[i])) missing.Add(paths[i]); else if (Recycle(paths[i], owner)) gone.Add(paths[i]);
+                    progress?.Report(i + 1);
+                }
+            }
+            catch (Exception e) { error = e; }
+        }) { IsBackground = true };
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        t.Join();
+        return error is null ? new(gone, missing) : throw new IOException("휴지통으로 보내지 못했습니다.", error);
     }
 
     /// <summary>휴지통으로 보낸다. 휴지통에 들어갈 수 없는 파일이면 윈도우가 영구 삭제 여부를 따로 묻는다.</summary>

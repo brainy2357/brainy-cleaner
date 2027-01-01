@@ -4,7 +4,7 @@ namespace BrainyCleaner.Core;
 
 public sealed record StartupItem(string Name, string Command, string Location, bool Enabled, string ApprovedHive, string ApprovedKey, string ApprovedName)
 {
-    public bool IsAssistiveTech => AssistiveTech.Matches(Name, Command);
+    public string? Caution => AssistiveTech.Caution([Name, Command]);
 }
 
 /// <summary>작업 관리자와 같은 방식(StartupApproved)으로 켜고 끈다. 항목을 지우지 않으므로 언제든 되돌릴 수 있다.</summary>

@@ -4,18 +4,31 @@ using Accessibility;
 namespace BrainyCleaner.App;
 
 /// <summary>
-/// MSAA에는 윈도우 표준 탭의 정보를, UI 자동화에는 WinForms 제공자를 넘긴다.
-/// WinForms의 MSAA 정보는 탭 본문을 첫 자식으로 끼워 넣어 자식 번호가 하나씩 밀리고, 센스리더가 탭 이름을 읽지 못한다.
-/// UI 자동화까지 표준 정보로 넘기면 내레이터에 탭 안의 목록과 단추가 전달되지 않는다.
+/// 기능을 고르는 탭 하나. 윈도우의 탭 컨트롤은 쓰지 않는다. 그 컨트롤은 탭을 옮길 때마다 이름 없는 탭 묶음에도 초점이 왔다고 알려, 센스리더가 탭 이름을 읽다가 "페이지 탭 목록"으로 끊는다.
+/// 묶음 없이 표준 라디오 단추를 나란히 두고, 화면낭독기에는 "페이지 탭"과 "선택됨"으로 알린다.
 /// </summary>
-public sealed class NativeTabControl : TabControl
+public sealed class TabButton : RadioButton
 {
-    protected override void WndProc(ref Message m)
+    public TabButton(string title)
     {
-        if (m.Msg != Std.WM_GETOBJECT || (int)(long)m.LParam == Std.UiaRootObjectId) { base.WndProc(ref m); return; }
-        if ((int)(long)m.LParam == Std.OBJID_CLIENT && Std.Proxy(Handle, "SysTabControl32") is { } std) { m.Result = Std.Result(std, m.WParam); return; }
-        DefWndProc(ref m);
+        Text = title; AccessibleName = title; UseMnemonic = false;
+        Appearance = Appearance.Button; AutoSize = true; TabStop = false; Margin = new Padding(0, 0, 4, 0);
+        AccessibleRole = AccessibleRole.PageTab; AccessibleDefaultActionDescription = "전환";
     }
+
+    protected override AccessibleObject CreateAccessibilityInstance() => new Acc(this);
+
+    private sealed class Acc(TabButton tab) : RadioButtonAccessibleObject(tab)
+    {
+        // 라디오 단추의 "선택"(체크)을 탭의 "선택됨"으로 바꾼다.
+        public override AccessibleStates State => base.State & ~AccessibleStates.Checked | AccessibleStates.Selectable | (tab.Checked ? AccessibleStates.Selected : 0);
+    }
+}
+
+/// <summary>상태 칸. 초점이 오면 윈도우와 WinForms가 UI 자동화에 한 번씩, 모두 두 번 알린다. base를 부르지 않으면 WinForms의 알림만 빠져 상태를 두 번 읽지 않는다.</summary>
+public sealed class StatusBox : TextBox
+{
+    protected override void OnGotFocus(EventArgs e) => SelectAll();
 }
 
 /// <summary>윈도우 표준 컨트롤의 MSAA 정보를 만들고 WM_GETOBJECT의 답으로 바꾼다.</summary>
