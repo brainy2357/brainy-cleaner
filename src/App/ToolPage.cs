@@ -196,6 +196,8 @@ public abstract class ToolPage
     /// <summary>가벼운 목록 읽기. 다른 작업과 겹쳐도 된다. 직접 새로 고쳤을 때는 시작했다고 알린다.</summary>
     protected async void Load<T>(Func<T> read, Action<T> show)
     {
+        // 이 화면의 작업이 끝나면 목록도 새로 바뀐다. 도중에 다시 읽으면 진행 안내가 지워진다.
+        if (!_opening && Shell.JobOn(this)) { Shell.Occupied(); return; }
         var mine = ++_loads; var opening = _opening;
         Shell.BeginLoading(this, _opening ? "읽는 중입니다." : "새로 고치는 중입니다.", !_opening);
         try
@@ -218,6 +220,7 @@ public abstract class ToolPage
     /// <summary>목록을 다 읽었을 때의 안내. 이 탭의 상태 칸에는 항상 남긴다. 다른 탭에 있거나 안내창이 떠 있으면 읽던 것을 끊지 않도록 소리로는 알리지 않는다.</summary>
     protected void Tell(string text)
     {
+        if (Shell.JobOn(this)) return; // 읽는 사이에 작업을 시작했으면 진행 안내를 남긴다.
         if (Shell.Current == this && Shell.CanFocus && !_quiet) Say(text); else Note(text);
     }
 

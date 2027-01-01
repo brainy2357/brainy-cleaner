@@ -201,6 +201,7 @@ public sealed class ServicesPage : ToolPage
 
     private async void RestoreStart()
     {
+        if (Shell.Occupied()) return;
         if (!Need<ServiceItem>(out var x)) return;
         await Run("시작 유형을 되돌리는 중입니다.", () => { Services.RestoreStart(x.Name, Shell.Store); return Services.List(Shell.Store); },
             r => Done(r, $"{x.DisplayName}의 시작 유형을 원래대로 되돌렸습니다."));
@@ -288,6 +289,7 @@ public sealed class SchedulePage : ToolPage
 
     private async void Save()
     {
+        if (Shell.Occupied()) return;
         if (Shell.OtherUser) { Shell.Info("로그인한 계정과 다른 관리자 계정으로 실행되어 예약을 만들 수 없습니다."); return; }
         if (!NeedChecked<TempCategory>(out var items)) return;
         var s = new Schedule((Frequency)_freq.SelectedIndex, (DayOfWeek)_week.SelectedIndex, _day.SelectedIndex + 1, _hour.SelectedIndex, items.Select(i => i.Id).ToArray());
@@ -301,7 +303,7 @@ public sealed class SchedulePage : ToolPage
 
     private async void Off()
     {
-        if (!Shell.Confirm("예약 정리를 끌까요?")) return;
+        if (Shell.Occupied() || !Shell.Confirm("예약 정리를 끌까요?")) return;
         await Run("예약을 끄는 중입니다.", () => { Scheduling.Disable(Shell.Store); return true; }, _ => { DropLoads(); _saved = Entered(); Report("예약을 껐습니다."); });
     }
 
@@ -335,6 +337,7 @@ public sealed class RestorePage : ToolPage
 
     private async void Restore()
     {
+        if (Shell.Occupied()) return;
         if (!Need<BackupInfo>(out var b)) return;
         if (b.BelongsToOther) { Shell.Info("다른 계정에서 만든 백업이고, 그 계정에만 속한 항목이 들어 있습니다. 여기서 되돌리면 지금 계정에 들어가므로 되돌리지 않습니다. 백업을 만든 계정으로 로그인해 이 프로그램을 실행한 뒤 되돌려 주세요."); return; }
         var unsure = b.PerUser && b.User is null ? "\n\n예전 버전에서 만든 백업이라 어느 계정의 것인지 적혀 있지 않습니다. 다른 계정에서 만들었다면 그 항목이 지금 계정에 들어갑니다. 이 계정에서 만든 백업일 때만 \"예\"를 고르세요." : "";
