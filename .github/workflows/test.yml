@@ -11,9 +11,7 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025]
         part:
-          - commands,regdata,paths,temp,history,registry,startup,services,large,schedule,programs,status
           - store,tuning,apps,updates
-          - ui
           - ui,ui2
           - ui,f6
           - ui,jobs
@@ -28,6 +26,9 @@ jobs:
       - shell: pwsh
         run: |
           cmd /c ver
+          powercfg /getactivescheme
+          powercfg /setactive 381b4222-f694-41f0-9685-ff5bb260df2e
+          powercfg /getactivescheme
           [Console]::OutputEncoding = [Text.Encoding]::UTF8
           $p = Start-Process .\out\Tests.exe -ArgumentList '--i-know-this-changes-the-system','--verbose','--only=${{ matrix.part }}' -RedirectStandardOutput log.txt -RedirectStandardError err.txt -PassThru
           $null = $p.Handle

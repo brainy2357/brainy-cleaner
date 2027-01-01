@@ -404,7 +404,7 @@ internal static class Tests
         else if (PowerMode.HasSeparateModes) { Tuning.SetPower(p, store); Eq(p, PowerMode.Read(), "both power modes are set"); Is(Tuning.Restore(store) is { Done: ["전원 모드"], Failed: [] }, "power mode restored"); Eq(was, PowerMode.Read(), "to the first values"); }
         else
         {
-            var now = PowerMode.Current!; var battery = now.OnBattery(); var old = now.Get(); var other = PowerMode.Choices.First(c => c.Id != old).Id; Console.WriteLine($"  Windows 10 power mode: battery {battery}, {old}");
+            var now = PowerMode.Current!; var battery = now.OnBattery(); var old = now.Get(); var other = PowerMode.Choices.First(c => c.Id != old).Id; Console.WriteLine($"  Windows 10 power mode: battery {battery}, {old}, balanced plan {PowerMode.UsesBalancedPlan()}"); // 전원 관리 옵션이 균형 조정이 아니면 윈도우가 모드를 적용하지 않는다.
             Tuning.SetCurrentPower(now, other, battery, store); Eq(other, now.Get(), "current side is set"); Is(Tuning.Restore(store, true, now) is { Done: ["전원 모드"], Failed: [] }, "and restored"); Eq(old, now.Get(), "to the first value");
         }
         Throws<ArgumentException>(() => DriveOptimizer.Run("C /X", default), "odd drive name refused");
@@ -522,7 +522,7 @@ internal static class Tests
     private static bool Answer(int button, Action open, int times = 1)
     {
         var seen = 0; using var t = new System.Windows.Forms.Timer { Interval = 200 };
-        t.Tick += (_, _) => { if (FindWindow("#32770", "Brainy Cleaner") is var h and not 0) { if (++seen == times) t.Stop(); PostMessage(h, 0x111, button, 0); } };
+        t.Tick += (_, _) => { if (FindWindow("#32770", "Brainy Cleaner") is var h and not 0) { if (++seen == times) t.Stop(); PostMessage(h, 0x111, GetDlgItem(h, button) != 0 ? button : 2, 0); } }; // 확인 단추만 있는 안내창은 실제 윈도우에서 단추 번호가 2다.
         t.Start(); open(); Wait(); return seen == times;
     }
 
@@ -690,6 +690,7 @@ internal static class Tests
 
     [DllImport("user32.dll", EntryPoint = "SendMessageW")] private static extern nint SendMessage(nint h, int m, nint w, nint l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "FindWindowW")] private static extern nint FindWindow(string cls, string title);
+    [DllImport("user32.dll")] private static extern nint GetDlgItem(nint h, int id);
     [DllImport("user32.dll", EntryPoint = "PostMessageW")] private static extern bool PostMessage(nint h, int m, nint w, nint l);
     private static void Wait(int ms = 750) { for (var i = 0; i < ms / 30; i++) { Application.DoEvents(); Thread.Sleep(30); } }
 
