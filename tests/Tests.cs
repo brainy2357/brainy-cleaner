@@ -10,7 +10,8 @@ internal static class Tests
     private static int _fail, _ok;
     private static string _root = "";
     private static readonly List<string> _links = [];
-    private static void Is(bool ok, string what) { if (ok) _ok++; else { _fail++; Console.WriteLine("FAIL " + what); } }
+    private static bool _verbose;
+    private static void Is(bool ok, string what) { if (_verbose) Console.WriteLine($"  {DateTime.Now:mm:ss} {what}"); if (ok) _ok++; else { _fail++; Console.WriteLine("FAIL " + what); } }
     private static void Eq<T>(T want, T got, string what) => Is(EqualityComparer<T>.Default.Equals(want, got), $"{what}: want <{want}> got <{got}>");
     private static void Throws<E>(Action a, string what) where E : Exception { try { a(); Is(false, what); } catch (E) { _ok++; } }
 
@@ -22,6 +23,7 @@ internal static class Tests
         if (args is ["--online"]) { Online().GetAwaiter().GetResult(); return _fail; }
         // --safe는 새로 만든 폴더와 자기가 띄운 프로세스만 다루고 창도 열지 않아 평소 쓰는 PC에서도 실행할 수 있다.
         var safe = args.Contains("--safe");
+        _verbose = args.Contains("--verbose"); // 멈춘 곳을 찾을 때 쓴다.
         if (!safe && !args.Contains("--i-know-this-changes-the-system")) { Console.WriteLine("평소 쓰는 PC에서는 --safe, 버려도 되는 환경에서는 --i-know-this-changes-the-system 을 붙여 실행하세요."); return 2; }
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         _root = safe ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", "brainy-test-" + Environment.ProcessId) : @"C:\bctest";
@@ -256,7 +258,7 @@ internal static class Tests
         // 다른 계정
         var me = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); var home = Path.GetDirectoryName(me)!; var other = home + @"\someone else";
         Make(other + @"\Videos\big.bin", 0, 9000); var mine = Make(me + @"\bctest-mine.bin", 0, 9000); var open = Make(home + @"\Public\bctest-open.bin", 0, 9000);
-        var scan = LargeFiles.Find(home, 1000, default);
+        var scan = LargeFiles.Find(home, 1000, default, int.MaxValue);
         Is(!scan.Files.Any(x => x.Path.StartsWith(other)) && scan.Files.Any(x => x.Path == mine) && scan.Files.Any(x => x.Path == open), "another account's files are skipped, mine and public ones are found");
         Is(scan.OtherAccounts.Contains(other, StringComparer.OrdinalIgnoreCase) && !scan.OtherAccounts.Contains(me, StringComparer.OrdinalIgnoreCase), "and it is reported");
         Is(LargeFiles.Find(other, 1000, default).Files is [var theirs] && theirs.Path.EndsWith("big.bin"), "chosen on purpose: searched");
@@ -397,7 +399,14 @@ internal static class Tests
         Is(VisualEffects.Read().OrderBy(x => x.Key).SequenceEqual(before.OrderBy(x => x.Key)), "first original restored");
         Is(store.LoadTuning() is { Power: null, Effects: null }, "record cleared");
         var p = new BrainyCleaner.Core.PowerModes(PowerMode.Choices[2].Id, Guid.Empty); store.SaveTuning(new(p, before)); Eq(p, store.LoadTuning().Power, "power record round trip");
-        Is(PowerMode.IsChoice(Guid.Empty) && !PowerMode.IsChoice(Guid.NewGuid()), "known modes"); Throws<InvalidOperationException>(() => Tuning.SetPower(p, store), "power mode not supported here");
+        Is(PowerMode.IsChoice(Guid.Empty) && !PowerMode.IsChoice(Guid.NewGuid()), "known modes"); store.SaveTuning(new(null, null));
+        if (PowerMode.Read() is not { } was) Throws<InvalidOperationException>(() => Tuning.SetPower(p, store), "power mode not supported here");
+        else if (PowerMode.HasSeparateModes) { Tuning.SetPower(p, store); Eq(p, PowerMode.Read(), "both power modes are set"); Is(Tuning.Restore(store) is { Done: ["전원 모드"], Failed: [] }, "power mode restored"); Eq(was, PowerMode.Read(), "to the first values"); }
+        else
+        {
+            var now = PowerMode.Current!; var battery = now.OnBattery(); var old = now.Get(); var other = PowerMode.Choices.First(c => c.Id != old).Id; Console.WriteLine($"  Windows 10 power mode: battery {battery}, {old}");
+            Tuning.SetCurrentPower(now, other, battery, store); Eq(other, now.Get(), "current side is set"); Is(Tuning.Restore(store, true, now) is { Done: ["전원 모드"], Failed: [] }, "and restored"); Eq(old, now.Get(), "to the first value");
+        }
         Throws<ArgumentException>(() => DriveOptimizer.Run("C /X", default), "odd drive name refused");
         Console.WriteLine("  drives: " + string.Join("; ", DriveOptimizer.List()));
     }
